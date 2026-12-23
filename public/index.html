@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local LLM Dashboard — llama.cpp Control Center</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot"></div>
+        <div>
+          <h1>Local LLM Dashboard</h1>
+          <div class="subtitle" id="platformBadge">Detecting hardware...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div id="runtimePill" class="pill pill-muted">Checking llama.cpp...</div>
+        <button class="btn btn-secondary btn-sm" id="navRuntimeBtn">Runtime &amp; Settings</button>
+      </div>
+    </header>
+
+    <!-- Missing llama.cpp Banner -->
+    <div id="missingRuntimeBanner" class="alert-banner hidden">
+      <div>
+        <strong>llama.cpp is not installed yet.</strong>
+        <span>Install the recommended build for your system in one click to start running local LLMs.</span>
+      </div>
+      <button class="btn btn-primary btn-sm" id="bannerInstallBtn">Install llama.cpp</button>
+    </div>
+
+    <!-- Live Resource & Server Status Strip -->
+    <section class="stats-grid">
+      <div class="card stat-card">
+        <div class="stat-head">
+          <span class="stat-label" id="gpuName">GPU / VRAM</span>
+          <span class="stat-meta" id="gpuMeta">--</span>
+        </div>
+        <div class="stat-main" id="gpuVramText">-- / --</div>
+        <div class="progress-track"><div class="progress-fill" id="gpuVramBar" style="width:0%"></div></div>
+        <div class="stat-foot" id="gpuSub">Util: --% | Power: --W | Temp: --°C</div>
+      </div>
+
+      <div class="card stat-card">
+        <div class="stat-head">
+          <span class="stat-label">System RAM &amp; CPU</span>
+          <span class="stat-meta" id="cpuMeta">-- cores</span>
+        </div>
+        <div class="stat-main" id="ramText">-- / --</div>
+        <div class="progress-track"><div class="progress-fill fill-blue" id="ramBar" style="width:0%"></div></div>
+        <div class="stat-foot" id="cpuSub">CPU Usage: --%</div>
+      </div>
+
+      <div class="card stat-card server-card">
+        <div class="stat-head">
+          <span class="stat-label">LLM Server</span>
+          <span class="pill pill-muted" id="serverStatusPill">Stopped</span>
+        </div>
+        <div class="stat-main truncate" id="serverModelText">No model running</div>
+        <div class="tps-row" id="serverTpsRow">
+          <span>Gen: <strong id="serverGenTps" class="mono">-- tok/s</strong></span>
+          <span>Prompt: <strong id="serverPromptTps" class="mono">-- tok/s</strong></span>
+          <span id="serverReqCount" class="muted">0 reqs</span>
+        </div>
+        <div class="stat-foot server-foot">
+          <span id="serverEndpointText" class="mono">http://127.0.0.1:8033</span>
+          <div class="btn-row">
+            <button class="btn btn-danger btn-xs hidden" id="quickStopBtn">Stop</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="models">Models &amp; Launch</button>
+      <button class="tab" data-tab="download">Download from Hugging Face <span id="activeDlBadge" class="badge hidden">0</span></button>
+      <button class="tab" data-tab="monitor">Console &amp; Quick Test</button>
+      <button class="tab" data-tab="runtime">Runtime &amp; Settings</button>
+    </nav>
+
+    <!-- TAB 1: Models & Launch -->
+    <main id="tab-models" class="tab-panel active">
+      <div class="split-layout">
+        <!-- Left: Installed Models -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Installed Models</h2>
+              <div class="muted small mono" id="modelDirLabel">--</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary btn-sm" id="importModelBtn">+ Import Local .gguf</button>
+              <button class="btn btn-secondary btn-sm" id="refreshModelsBtn">Refresh</button>
+            </div>
+          </div>
+
+          <div id="modelsList" class="model-list">
+            <div class="empty-state">Loading models...</div>
+          </div>
+
+          <div id="mmprojSection" class="mmproj-section hidden">
+            <h3>Multimodal Projectors (mmproj)</h3>
+            <div id="mmprojList" class="mmproj-list"></div>
+          </div>
+        </section>
+
+        <!-- Right: Launch & Advanced Options -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Server Launch Options</h2>
+              <div class="muted small" id="selectedModelLabel">Select a model on the left to launch</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="startServerBtn" disabled>Start Server</button>
+              <button class="btn btn-danger hidden" id="stopServerBtn">Stop Server</button>
+            </div>
+          </div>
+
+          <!-- Speed Presets -->
+          <div class="preset-bar">
+            <span class="muted small">Presets:</span>
+            <button class="btn btn-ghost btn-xs" id="presetFastBtn">Fast GPU Defaults</button>
+            <button class="btn btn-ghost btn-xs" id="presetLongCtxBtn">Long Context (32K)</button>
+            <button class="btn btn-ghost btn-xs" id="presetLowVramBtn">Low VRAM Safe</button>
+            <button class="btn btn-ghost btn-xs" id="saveDefaultsBtn">Save as Defaults</button>
+          </div>
+
+          <!-- Core Options -->
+          <div class="form-grid">
+            <div class="field">
+              <label for="optDevice">GPU Device <code class="flag">-dev</code></label>
+              <select id="optDevice">
+                <option value="auto">auto (let llama.cpp choose)</option>
+              </select>
+              <p class="help">Pin to your dedicated GPU (e.g. <code>CUDA0</code>) so layers don't spill onto a slower integrated GPU.</p>
+            </div>
+
+            <div class="field">
+              <label for="optCtxSize">Context Length <code class="flag">-c</code></label>
+              <input type="number" id="optCtxSize" min="512" step="1024" value="32768" />
+              <p class="help">Max prompt + reply tokens. Higher values use significantly more VRAM for KV cache. 32768 is recommended for coding agents like OpenCode.</p>
+            </div>
+
+            <div class="field">
+              <label for="optFlashAttn">Flash Attention <code class="flag">-fa</code></label>
+              <select id="optFlashAttn">
+                <option value="on">on (Recommended)</option>
+                <option value="auto">auto</option>
+                <option value="off">off</option>
+              </select>
+              <p class="help">Uses fused attention kernels to speed up prompt processing and cut KV cache memory. Required for quantized KV cache.</p>
+            </div>
+
+            <div class="field">
+              <label for="optFit">Auto-Fit VRAM <code class="flag">-fit</code></label>
+              <select id="optFit">
+                <option value="on">on (Recommended)</option>
+                <option value="off">off (manual layers)</option>
+              </select>
+              <p class="help">Automatically maximizes GPU layers and MoE expert placement to fill your VRAM without crashing (OOM).</p>
+            </div>
+          </div>
+
+          <!-- Collapsible Advanced Options -->
+          <details class="advanced-box" open>
+            <summary>Advanced Performance &amp; Server Options</summary>
+            <div class="form-grid">
+              <div class="field">
+                <label for="optCacheK">KV Cache K Type <code class="flag">-ctk</code></label>
+                <select id="optCacheK">
+                  <option value="q8_0">q8_0 (Recommended — half VRAM)</option>
+                  <option value="f16">f16 (full precision)</option>
+                  <option value="q4_0">q4_0 (quarter VRAM, slight quality loss)</option>
+                </select>
+                <p class="help">Quantizes the Key cache in VRAM. <code>q8_0</code> cuts KV VRAM nearly in half with negligible quality loss.</p>
+              </div>
+
+              <div class="field">
+                <label for="optCacheV">KV Cache V Type <code class="flag">-ctv</code></label>
+                <select id="optCacheV">
+                  <option value="q8_0">q8_0 (Recommended — half VRAM)</option>
+                  <option value="f16">f16 (full precision)</option>
+                  <option value="q4_0">q4_0 (quarter VRAM, slight quality loss)</option>
+                </select>
+                <p class="help">Quantizes the Value cache in VRAM. Pair with <code>-fa on</code> for maximum VRAM savings on long contexts.</p>
+              </div>
+
+              <div class="field">
+                <label for="optFitTarget">VRAM Safety Margin (MiB) <code class="flag">-fitt</code></label>
+                <input type="number" id="optFitTarget" min="0" step="128" value="512" />
+                <p class="help">Free VRAM reserved for your OS/display when Auto-Fit is on. Lower (256–512) packs more layers onto the GPU.</p>
+              </div>
+
+              <div class="field">
+                <label for="optGpuLayers">GPU Layers <code class="flag">-ngl</code></label>
+                <input type="text" id="optGpuLayers" value="auto" placeholder="auto, all, or number" />
+                <p class="help">Number of transformer layers to store in VRAM. Keep <code>auto</code> with Auto-Fit, or set <code>all</code> if the model fits fully.</p>
+              </div>
+
+              <div class="field">
+                <label for="optNCpuMoe">MoE Experts on CPU <code class="flag">-ncmoe</code></label>
+                <input type="number" id="optNCpuMoe" min="0" placeholder="leave blank for auto" />
+                <p class="help">For large Mixture-of-Experts models (e.g. Qwen3.5-35B-A3B): keeps attention &amp; KV cache on GPU while placing N layers' routed experts in RAM.</p>
+              </div>
+
+              <div class="field">
+                <label for="optSplitMode">Multi-GPU Split Mode <code class="flag">-sm</code></label>
+                <select id="optSplitMode">
+                  <option value="none">none (single GPU — fastest)</option>
+                  <option value="layer">layer (split layers across GPUs)</option>
+                  <option value="row">row (tensor split across GPUs)</option>
+                </select>
+                <p class="help">Use <code>none</code> on a single GPU system so llama.cpp never splits work across an integrated GPU.</p>
+              </div>
+
+              <div class="field">
+                <label for="optBatch">Batch / UBatch Size <code class="flag">-b / -ub</code></label>
+                <div class="inline-pair">
+                  <input type="number" id="optBatch" min="128" step="256" value="2048" title="Logical batch size (-b)" />
+                  <input type="number" id="optUbatch" min="64" step="128" value="512" title="Physical micro-batch (-ub)" />
+                </div>
+                <p class="help">Higher batch sizes (2048 / 512) speed up prompt ingestion (prefill) on GPUs at a small VRAM cost.</p>
+              </div>
+
+              <div class="field">
+                <label for="optParallel">Parallel Slots <code class="flag">-np</code></label>
+                <input type="number" id="optParallel" min="1" max="16" value="1" />
+                <p class="help">Concurrent request slots. Keep at <code>1</code> for personal use — each extra slot multiplies KV cache VRAM usage.</p>
+              </div>
+
+              <div class="field">
+                <label for="optThreads">CPU Threads <code class="flag">-t</code></label>
+                <input type="number" id="optThreads" min="1" placeholder="auto" />
+                <p class="help">Threads used for CPU-offloaded layers or MoE experts. Leave blank to let llama.cpp pick physical cores.</p>
+              </div>
+
+              <div class="field">
+                <label for="optHost">Bind Host &amp; Port <code class="flag">--host / --port</code></label>
+                <div class="inline-pair">
+                  <input type="text" id="optHost" value="127.0.0.1" />
+                  <input type="number" id="optPort" value="8033" min="1024" max="65535" />
+                </div>
+                <p class="help">Use <code>127.0.0.1</code> for local-only access, or <code>0.0.0.0</code> to allow devices on your LAN.</p>
+              </div>
+
+              <div class="field">
+                <label for="optReasoningBudget">Thinking Token Budget <code class="flag">--reasoning-budget</code></label>
+                <input type="number" id="optReasoningBudget" min="-1" step="256" value="2048" />
+                <p class="help">Caps thinking tokens per reply (<code>2048</code> prevents reasoning models from exhausting output limits during OpenCode compaction; <code>0</code> = off, <code>-1</code> = unlimited).</p>
+              </div>
+
+              <div class="field field-checkbox">
+                <label>
+                  <input type="checkbox" id="optNoReasoningPreserve" checked />
+                  Drop Old Thinking Traces <code class="flag">--no-reasoning-preserve</code>
+                </label>
+                <p class="help">Keeps context clean by dropping prior turns' <code>&lt;think&gt;</code> blocks so long agent sessions need fewer compactions.</p>
+              </div>
+
+              <div class="field field-checkbox">
+                <label>
+                  <input type="checkbox" id="optJinja" checked />
+                  Enable Jinja Templates <code class="flag">--jinja</code>
+                </label>
+                <p class="help">Required for modern chat templates, tool calling, and reasoning models (Qwen, Llama, GPT-OSS).</p>
+              </div>
+
+              <div class="field">
+                <label for="optExtraArgs">Extra CLI Flags</label>
+                <input type="text" id="optExtraArgs" placeholder="e.g. --load-mode none --metrics" />
+                <p class="help">Any additional <code>llama-server</code> flags appended verbatim.</p>
+              </div>
+            </div>
+          </details>
+
+          <div class="cmd-preview-wrap">
+            <div class="cmd-preview-head">
+              <span class="muted small">Command Preview</span>
+              <button class="btn btn-ghost btn-xs" id="copyCmdBtn">Copy</button>
+            </div>
+            <pre class="cmd-preview" id="cmdPreview">Select a model to preview command...</pre>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 2: Download from Hugging Face -->
+    <main id="tab-download" class="tab-panel">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Download GGUF Models from Hugging Face</h2>
+            <div class="muted small">Paste any Hugging Face repo URL, direct <code>.gguf</code> link, or <code>org/repo</code>. Files are saved with consistent <code>&lt;org&gt;_&lt;repo&gt;_&lt;file&gt;.gguf</code> naming.</div>
+          </div>
+        </div>
+
+        <form id="hfForm" class="hf-search-bar">
+          <input type="text" id="hfUrlInput" placeholder="https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF" required />
+          <button type="submit" class="btn btn-primary" id="hfInspectBtn">Inspect Repo / URL</button>
+        </form>
+
+        <div id="hfError" class="inline-error hidden"></div>
+        <div id="hfResults" class="hf-results hidden">
+          <div class="hf-results-head">
+            <h3 id="hfRepoTitle">--</h3>
+            <span class="muted small" id="hfRepoMeta">--</span>
+          </div>
+          <div id="hfModelRows" class="hf-table"></div>
+          <div id="hfMmprojWrap" class="mmproj-section hidden">
+            <h3>Multimodal Projectors (mmproj)</h3>
+            <div id="hfMmprojRows" class="hf-table"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Downloads</h2>
+          <span class="muted small">Resumable downloads saved to your managed models folder</span>
+        </div>
+        <div id="downloadsList" class="downloads-list">
+          <div class="empty-state">No active downloads.</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 3: Console & Quick Test -->
+    <main id="tab-monitor" class="tab-panel">
+      <div class="split-layout">
+        <section class="card">
+          <div class="card-header">
+            <h2>Live Server Logs</h2>
+            <div class="btn-row">
+              <button class="btn btn-secondary btn-xs" id="clearLogsBtn">Clear View</button>
+            </div>
+          </div>
+          <pre id="consoleLog" class="console-box">Server logs will appear here when you start a model.</pre>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Quick Test Prompt</h2>
+            <span class="muted small">Verify your running model &amp; measure tokens/sec</span>
+          </div>
+          <form id="testPromptForm" class="test-form">
+            <textarea id="testPromptInput" rows="4" placeholder="Write a short haiku about local GPUs..."></textarea>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary" id="sendTestBtn">Send Prompt</button>
+              <span id="testTimingBadge" class="muted small mono"></span>
+            </div>
+          </form>
+          <div id="testOutputBox" class="test-output hidden"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 4: Runtime & Settings -->
+    <main id="tab-runtime" class="tab-panel">
+      <div class="split-layout">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>llama.cpp Runtime &amp; Installer</h2>
+              <div class="muted small">Auto-detects your OS &amp; GPU (Windows CUDA/Vulkan, macOS Metal, Linux CUDA/Vulkan)</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="refreshRuntimeBtn">Re-check</button>
+          </div>
+
+          <div class="info-list" id="runtimeInfoBox"></div>
+
+          <div class="divider"></div>
+          <h3>Install or Update llama.cpp</h3>
+          <p class="help">Downloads the latest official release from <code>ggml-org/llama.cpp</code> (including matching CUDA runtime libraries when CUDA is selected) into your local binaries folder.</p>
+          <div class="install-controls">
+            <select id="installOptionSelect"></select>
+            <button class="btn btn-primary" id="installLlamaBtn">Install / Update llama.cpp</button>
+          </div>
+          <div id="installProgressWrap" class="install-progress hidden">
+            <div class="stat-head">
+              <span id="installStatusMsg" class="small">--</span>
+              <span id="installPct" class="small mono">0%</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="installBar" style="width:0%"></div></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Portable Paths &amp; Credentials</h2>
+          </div>
+          <form id="settingsForm" class="settings-form">
+            <div class="field">
+              <label for="cfgModelDir">Models Folder</label>
+              <input type="text" id="cfgModelDir" />
+              <p class="help">Where downloaded and imported <code>.gguf</code> models are stored.</p>
+            </div>
+            <div class="field">
+              <label for="cfgBinDir">llama.cpp Binaries Folder</label>
+              <input type="text" id="cfgBinDir" />
+              <p class="help">Where the built-in installer extracts <code>llama-server</code>.</p>
+            </div>
+            <div class="field">
+              <label for="cfgHfToken">Hugging Face Token (optional)</label>
+              <input type="password" id="cfgHfToken" placeholder="hf_... (needed only for gated models)" />
+              <p class="help">Stored locally in <code>config.json</code>. Leave unchanged to keep existing token.</p>
+            </div>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">Save Settings</button>
+              <span id="settingsSavedMsg" class="small text-green"></span>
+            </div>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Import Local GGUF Modal -->
+  <div id="importModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="card-header">
+        <h2>Import Local .gguf File</h2>
+        <button class="btn btn-ghost btn-xs" id="closeImportModalBtn">Close</button>
+      </div>
+      <form id="importForm" class="settings-form">
+        <div class="field">
+          <label for="importSourcePath">Full Path to .gguf File</label>
+          <input type="text" id="importSourcePath" placeholder="e.g. C:\Users\You\Downloads\model.gguf" required />
+        </div>
+        <div class="field">
+          <label for="importCustomName">Target Filename (optional)</label>
+          <input type="text" id="importCustomName" placeholder="Leave blank to keep original filename" />
+        </div>
+        <div class="field field-checkbox">
+          <label><input type="checkbox" id="importMoveCheck" /> Move file instead of copying (saves disk space)</label>
+        </div>
+        <div id="importError" class="inline-error hidden"></div>
+        <div class="btn-row">
+          <button type="submit" class="btn btn-primary" id="importSubmitBtn">Import Model</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

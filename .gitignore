@@ -1,0 +1,8 @@
+# Local machine config & credentials (paths, HF_TOKEN)
+config.json
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
